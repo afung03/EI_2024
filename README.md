@@ -1,2 +1,2 @@
 # EI_2024
-Code which creates ecological inference estimates for the US 2024 presidential election by county
+Code which creates ecological inference estimates for the US 2024 presidential election by county. It uses block level race estimate by L2 gathered from Redistricting Data Hub and state precinct maps from Redistricting Data Hub and local state mapping offices. Census based estimates use block level data from the US Census Bureau. I have not uploaded the data needed to run this code, but I will update the README when I do.
