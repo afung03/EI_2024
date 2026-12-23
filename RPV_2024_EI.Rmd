@@ -1,0 +1,787 @@
+---
+title: "RPV_2024_EI"
+author: "Alexander Fung"
+date: "2026-08-31"
+output: html_document
+---
+
+```{r}
+# Load libraries
+library(sf)
+library(readr)
+library(dplyr)
+library(ei)
+library(ggplot2)
+library(forestplot)
+library(readxl)
+library(tibble)
+library(stringr)
+library(future)
+library(future.apply)
+```
+
+## load data
+
+```{r}
+# Make list of files in my preprocessed data for EI
+file_paths <- list.files(path = "preprocessed_state_files", 
+                         pattern = "\\.csv$", 
+                         full.names = TRUE)
+
+# Read all the preprocessed files into a list
+my_data_list <- lapply(file_paths, read.csv)
+
+# Assign the original file names to the list
+names(my_data_list) <- basename(file_paths)
+```
+
+## Define EI function for L2 data
+
+```{r}
+# formula for using L2's estimates for using 
+formula_L2 <- cbind(pct_dem, pct_rep) ~ cbind(frac_voted_eur, frac_voted_hisp, frac_voted_aa, frac_voted_esa, frac_voted_oth, frac_voted_unk)
+# TODO: add split precinct weighting values to temp_weight, make sure it is rounded to not mess with the total!
+# In Python file: Handle subprecincts and round totals?
+ei_model_L2 <- function(df, group, type, name_col) {
+  
+  print(group)
+  if (sum(df$pct_dem) > 0 & sum(df$pct_rep) > 0){
+    #(sum(rowSums(df[, c("voted_eur", "voted_hisp", "voted_aa", "voted_esa", "voted_oth", "voted_unk")] > 0) > 1) > 0) {
+    model <- ei(data = df, formula_L2, total="voted_all_weighted")
+    
+    # calculate denominators for ethnic group based weighting
+    # (Using overall mean overweights high pop districts in which there was a minority.)
+    white_total_votes <- sum(df$voted_eur * df$trimmed_area_frac)
+    hispanic_total_votes <- sum(df$voted_hisp * df$trimmed_area_frac)
+    black_total_votes <- sum(df$voted_aa * df$trimmed_area_frac)
+    asian_total_votes <- sum(df$voted_esa * df$trimmed_area_frac)
+    other_total_votes <- sum(df$voted_oth * df$trimmed_area_frac)
+    unknown_total_votes <- sum(df$voted_unk * df$trimmed_area_frac)
+    
+    # extract confidence intervals for each precinct
+    
+    lower_white <- 0
+    lower_hispanic <- 0
+    lower_black <- 0
+    lower_asian <- 0
+    lower_other <- 0
+    lower_unknown <- 0
+
+    median_white <- 0
+    median_hispanic <- 0
+    median_black <- 0
+    median_asian <- 0
+    median_other <- 0
+    median_unknown <- 0
+    
+    upper_white <- 0
+    upper_hispanic <- 0
+    upper_black <- 0
+    upper_asian <- 0
+    upper_other <- 0
+    upper_unknown <- 0
+    
+    mean_white <- 0
+    mean_hispanic <- 0
+    mean_black <- 0
+    mean_asian <- 0
+    mean_other <- 0
+    mean_unknown <- 0
+    
+    # to calculate standard deviation, I take the SD of the weighted average of all the estimate vectors, similar to how I do other metrics.
+    estimates_white <- numeric(1000)
+    estimates_hispanic <- numeric(1000)
+    estimates_black <- numeric(1000)
+    estimates_asian <- numeric(1000)
+    estimates_other <- numeric(1000)
+    estimates_unknown <- numeric(1000)
+    
+    for(i in 1:nrow(df)) {
+      # change weight to reflect estimate for total pop of individual ethnic groups.
+      temp_weight <- df$voted_eur[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_voted_eur.pct_dem.",i)])
+      lower_white <- lower_white + estimates[25] * temp_weight
+      median_white <- median_white + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_white <- upper_white + estimates[975] * temp_weight
+      mean_white <- mean_white + mean(estimates) * temp_weight
+      estimates_white <- estimates_white + estimates * temp_weight
+
+      
+      temp_weight <- df$voted_hisp[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_voted_hisp.pct_dem.",i)])
+      lower_hispanic <- lower_hispanic + estimates[25] * temp_weight
+      median_hispanic <- median_hispanic + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_hispanic <- upper_hispanic + estimates[975] * temp_weight
+      mean_hispanic <- mean_hispanic + mean(estimates) * temp_weight
+      estimates_hispanic <- estimates_hispanic + estimates * temp_weight
+
+      
+      temp_weight <- df$voted_aa[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_voted_aa.pct_dem.",i)])
+      lower_black <- lower_black + estimates[25] * temp_weight
+      median_black <- median_black + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_black <- upper_black + estimates[975] * temp_weight
+      mean_black <- mean_black + mean(estimates) * temp_weight
+      estimates_black <- estimates_black + estimates * temp_weight
+      
+      temp_weight <- df$voted_esa[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_voted_esa.pct_dem.",i)])
+      lower_asian <- lower_asian + estimates[25] * temp_weight
+      median_asian <- median_asian + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_asian <- upper_asian + estimates[975] * temp_weight
+      mean_asian <- mean_asian + mean(estimates) * temp_weight
+      estimates_asian <- estimates_asian + estimates * temp_weight
+      
+      temp_weight <- df$voted_oth[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_voted_oth.pct_dem.",i)])
+      lower_other <- lower_other + estimates[25] * temp_weight
+      median_other <- median_other + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_other <- upper_other + estimates[975] * temp_weight
+      mean_other <- mean_other + mean(estimates) * temp_weight
+      estimates_other <- estimates_other + estimates * temp_weight
+      
+      temp_weight <- df$voted_unk[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_voted_unk.pct_dem.",i)])
+      lower_unknown <- lower_unknown + estimates[25] * temp_weight
+      median_unknown <- median_unknown + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_unknown <- upper_unknown + estimates[975] * temp_weight
+      mean_unknown <- mean_unknown + mean(estimates) * temp_weight
+      estimates_unknown <- estimates_unknown + estimates * temp_weight
+      
+    }
+    # rescale weighted averages of block confidence intervals
+
+    lower_white <- lower_white / white_total_votes
+    median_white <- median_white / white_total_votes
+    upper_white <- upper_white / white_total_votes
+    mean_white <- mean_white / white_total_votes
+    sd_white <- sd(estimates_white / white_total_votes)
+    
+    lower_hispanic <- lower_hispanic / hispanic_total_votes
+    median_hispanic <- median_hispanic / hispanic_total_votes
+    upper_hispanic <- upper_hispanic / hispanic_total_votes
+    mean_hispanic <- mean_hispanic / hispanic_total_votes
+    sd_hispanic <- sd(estimates_hispanic / hispanic_total_votes)
+    
+    lower_black <- lower_black / black_total_votes
+    median_black <- median_black / black_total_votes
+    upper_black <- upper_black / black_total_votes
+    mean_black <- mean_black / black_total_votes
+    sd_black <- sd(estimates_black / black_total_votes)
+    
+    lower_asian <- lower_asian / asian_total_votes
+    median_asian <- median_asian / asian_total_votes
+    upper_asian <- upper_asian / asian_total_votes
+    mean_asian <- mean_asian / asian_total_votes
+    sd_asian <- sd(estimates_asian / asian_total_votes)
+    
+    lower_other <- lower_other / other_total_votes
+    median_other <- median_other / other_total_votes
+    upper_other <- upper_other / other_total_votes
+    mean_other <- mean_other / other_total_votes
+    sd_other <- sd(estimates_other / other_total_votes)
+    
+    lower_unknown <- lower_unknown / unknown_total_votes
+    median_unknown <- median_unknown / unknown_total_votes
+    upper_unknown <- upper_unknown / unknown_total_votes
+    mean_unknown <- mean_unknown / unknown_total_votes
+    sd_unknown <- sd(estimates_unknown / unknown_total_votes)
+    
+    # return a row of the data table.
+    return(c(group, type, df[[name_col]][1],
+             lower_white, median_white, mean_white, upper_white, sd_white,
+             lower_hispanic, median_hispanic, mean_hispanic, upper_hispanic, sd_hispanic,
+             lower_black, median_black, mean_black, upper_black, sd_black,
+             lower_asian, median_asian, mean_asian, upper_asian, sd_asian,
+             lower_other, median_other, mean_other, upper_other, sd_other,
+             lower_unknown, median_unknown, mean_unknown, upper_unknown, sd_unknown
+             ))
+  }
+  # If there were no democrat votes
+  else if (sum(df$pct_dem) == 0) {
+    return(c(group, paste(type, "(Everyone voted for Trump)"), df[[name_col]][1],
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0
+    ))
+  }
+  # If there were no Republican Votes
+  else if (sum(df$pct_rep) == 0) {
+        return(c(group, paste(type, "(Everyone voted for Harris)"), df[[name_col]][1],
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0
+    ))
+  }
+  # If all blocks each have only one ethnic group within the locality
+  else if (sum(colSums(df[, c("voted_eur", "voted_hisp", "voted_aa", "voted_esa", "voted_oth", "voted_unk")]) == 0) < 6){
+    # coagulate blocks into one district and compute ei
+    # temp_df <- as.data.frame(t(colSums(df[, c("pct_Harris", "pct_Trump", "voted_eur", "voted_hisp", "voted_aa", "voted_esa", "voted_oth", "voted_unk")])))
+    total_district_votes = sum(df$voted_all_weighted)
+
+    # weight numbers by vote total to combine into one district
+    temp_df <- data.frame(pct_dem = df$pct_dem * df$voted_all_weighted,
+                          pct_rep = df$pct_rep * df$voted_all_weighted,
+                          frac_voted_eur = df$voted_eur * df$trimmed_area_frac_weighted, 
+                          frac_voted_hisp = df$voted_hisp * df$trimmed_area_frac_weighted,
+                          frac_voted_aa = df$voted_aa * df$trimmed_area_frac_weighted,
+                          frac_voted_esa = df$voted_esa * df$trimmed_area_frac_weighted,
+                          frac_voted_oth = df$voted_oth * df$trimmed_area_frac_weighted,
+                          frac_voted_unk = df$voted_unk * df$trimmed_area_frac_weighted
+                          )
+    
+    
+    total_ethnic_denominator <- sum(df$frac_voted_eur) + sum(df$frac_voted_hisp) + sum(df$frac_voted_aa) + sum(df$frac_voted_esa) + sum(df$frac_voted_oth) + sum(df$frac_voted_unk)
+    
+    pct_denominator <- sum(df$voted_all_weighted)
+    
+    temp_df <- as.data.frame(t(colSums(temp_df)))
+    
+    # rescale percentages to be the weighted average among blocks
+    temp_df$pct_Trump <- temp_df$pct_Trump / pct_denominator
+    temp_df$pct_Harris <- temp_df$pct_Harris / pct_denominator
+    
+    # rescale turnout fractions to be weighted average among blocks
+    temp_df$frac_voted_eur <- temp_df$frac_voted_eur / total_ethnic_denominator
+    temp_df$frac_voted_hisp <- temp_df$frac_voted_hisp / total_ethnic_denominator
+    temp_df$frac_voted_aa <- temp_df$frac_voted_aa / total_ethnic_denominator
+    temp_df$frac_voted_esa <- temp_df$frac_voted_esa / total_ethnic_denominator
+    temp_df$frac_voted_oth <- temp_df$frac_voted_oth / total_ethnic_denominator
+    temp_df$frac_voted_unk <- temp_df$frac_voted_unk / total_ethnic_denominator
+
+    model <- ei(data = temp_df, formula_L2, total=total_district_votes)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_voted_eur.pct_dem.1"])
+    lower_white <- estimates[25]
+    median_white <- mean(c(estimates[500], estimates[501]))
+    upper_white <- estimates[975]
+    mean_white <- mean(estimates)
+    sd_white <- sd(estimates)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_voted_hisp.pct_dem.1"])
+    lower_hisp <- estimates[25]
+    median_hisp <- mean(c(estimates[500], estimates[501]))
+    upper_hisp <- estimates[975]
+    mean_hisp <- mean(estimates)
+    sd_hisp <- sd(estimates)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_voted_aa.pct_dem.1"])
+    lower_black <- estimates[25]
+    median_black <- mean(c(estimates[500], estimates[501]))
+    upper_black <- estimates[975]
+    mean_black <- mean(estimates)
+    sd_black <- sd(estimates)
+        
+    estimates <- sort(model$draws$Beta[, "beta.frac_voted_esa.pct_dem.1"])
+    lower_asian <- estimates[25]
+    median_asian <- mean(c(estimates[500], estimates[501]))
+    upper_asian <- estimates[975]
+    mean_asian <- mean(estimates)
+    sd_asian <- sd(estimates)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_voted_oth.pct_dem.1"])
+    lower_other <- estimates[25]
+    median_other <- mean(c(estimates[500], estimates[501]))
+    upper_other <- estimates[975]
+    mean_other <- mean(estimates)
+    sd_other <- sd(estimates)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_voted_unk.pct_dem.1"])
+    lower_unknown <- estimates[25]
+    median_unknown <- mean(c(estimates[500], estimates[501]))
+    upper_unknown <- estimates[975]
+    mean_unknown <- mean(estimates)
+    sd_unknown <- sd(estimates)
+    
+    
+    # return a row of the data table.
+    return(c(group, paste(type, "(uniform within blocks)"), df[[name_col]][1],
+             lower_white, median_white, mean_white, upper_white, sd_white,
+             lower_hisp, median_hisp, mean_hisp, upper_hisp, sd_hisp,
+             lower_black, median_black, mean_black, upper_black, sd_black,
+             lower_asian, median_asian, mean_asian, upper_asian, sd_asian,
+             lower_other, median_other, mean_other, upper_other, sd_other,
+             lower_unknown, median_unknown, mean_unknown, upper_unknown, sd_unknown
+    ))
+  }
+  # If everyone in the geo group is of the same demographic, return a column of NA
+  else {
+    return(c(group, paste(type, "(demographically uniform)"), df[[name_col]][1],
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA
+    ))
+  }
+}
+```
+
+# Define CVAP data based EI function
+
+```{r}
+# formula for using Census CVAP tabulations as estimates for election turnout by race
+formula_Census <- cbind(pct_dem, pct_rep) ~ cbind(frac_CVAP_AIAN,frac_CVAP_AAPI,frac_CVAP_BLACK,frac_CVAP_WHITE,frac_CVAP_MULTI,frac_CVAP_HISPANIC) 
+
+ei_model_Census <- function(df, group, type, name_col) {
+
+  print(group)
+  
+  # make sure that there is some demographic heterogeneity in at least one block in the group
+  if ((sum(rowSums(df[, c("frac_CVAP_AIAN","frac_CVAP_AAPI","frac_CVAP_BLACK","frac_CVAP_WHITE","frac_CVAP_MULTI","frac_CVAP_HISPANIC")] > 0) > 1) > 0) & (sum(df$pct_dem) > 0 & sum(df$pct_rep) > 0)){
+    model <- ei(data = df, formula_Census, total = "CVAP_TOT24_weighted")
+    
+    white_total_votes <- sum(df$CVAP_WHT24 * df$trimmed_area_frac)
+    hispanic_total_votes <- sum(df$CVAP_HSP24 * df$trimmed_area_frac)
+    black_total_votes <- sum(df$CVAP_BLA24 * df$trimmed_area_frac)
+    asian_total_votes <- sum(df$CVAP_AAPI * df$trimmed_area_frac)
+    native_total_votes <- sum(df$CVAP_AMI24 * df$trimmed_area_frac)
+    multi_total_votes <- sum(df$CVAP_multi * df$trimmed_area_frac)
+    
+    # extract confidence intervals for each precinct
+    lower_hisp <- 0
+    median_hisp <- 0
+    upper_hisp <- 0
+    mean_hisp <- 0
+    
+    lower_NA <- 0
+    median_NA <- 0
+    upper_NA <- 0
+    mean_NA <- 0
+    
+    lower_asian <- 0
+    median_asian <- 0
+    upper_asian <- 0
+    mean_asian <- 0
+    
+    lower_black <- 0
+    median_black <- 0
+    upper_black <- 0
+    mean_black <- 0
+    
+    lower_white <- 0
+    median_white <- 0
+    upper_white <- 0
+    mean_white <- 0
+    
+    lower_multi <- 0
+    median_multi <- 0
+    upper_multi <- 0
+    mean_multi <- 0
+    
+    # to calculate standard deviation, I take the SD of the weighted average of all the estimate vectors, similar to how I do other metrics.
+    estimates_white <- numeric(1000)
+    estimates_hisp <- numeric(1000)
+    estimates_black <- numeric(1000)
+    estimates_asian <- numeric(1000)
+    estimates_NA <- numeric(1000)
+    estimates_multi <- numeric(1000)
+    
+    for(i in 1:nrow(df)) {
+
+      temp_weight <- df$CVAP_HSP24[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_CVAP_HISPANIC.pct_dem.",i)])
+      lower_hisp <- lower_hisp + estimates[25] * temp_weight
+      median_hisp <- median_hisp + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_hisp <- upper_hisp + estimates[975] * temp_weight
+      mean_hisp <- mean_hisp + mean(estimates) * temp_weight
+      estimates_hisp <- estimates_hisp + estimates * temp_weight
+      
+      temp_weight <- df$CVAP_AMI24[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_CVAP_AIAN.pct_dem.",i)])
+      lower_NA <- lower_NA + estimates[25] * temp_weight
+      median_NA <- median_NA + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_NA <- upper_NA + estimates[975] * temp_weight
+      mean_NA <- mean_NA + mean(estimates) * temp_weight
+      estimates_NA <- estimates_NA + estimates * temp_weight
+      
+      temp_weight <- df$CVAP_AAPI[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_CVAP_AAPI.pct_dem.",i)])
+      lower_asian <- lower_asian + estimates[25] * temp_weight
+      median_asian <- median_asian + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_asian <- upper_asian + estimates[975] * temp_weight
+      mean_asian <- mean_asian + mean(estimates) * temp_weight
+      estimates_asian <- estimates_asian + estimates * temp_weight
+      
+      temp_weight <- df$CVAP_BLA24[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_CVAP_BLACK.pct_dem.",i)])
+      lower_black <- lower_black + estimates[25] * temp_weight
+      median_black <- median_black + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_black <- upper_black + estimates[975] * temp_weight
+      mean_black <- mean_black + mean(estimates) * temp_weight
+      estimates_black <- estimates_black + estimates * temp_weight
+      
+      temp_weight <- df$CVAP_WHT24[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_CVAP_WHITE.pct_dem.",i)])
+      lower_white <- lower_white + estimates[25] * temp_weight
+      median_white <- median_white + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_white <- upper_white + estimates[975] * temp_weight
+      mean_white <- mean_white + mean(estimates) * temp_weight
+      estimates_white <- estimates_white + estimates * temp_weight
+      
+      temp_weight <- df$CVAP_multi[i] * df$trimmed_area_frac[i]
+      estimates <- sort(model$draws$Beta[, paste0("beta.frac_CVAP_MULTI.pct_dem.",i)])
+      lower_multi <- lower_multi + estimates[25] * temp_weight
+      median_multi <- median_multi + mean(c(estimates[500], estimates[501])) * temp_weight
+      upper_multi <- upper_multi + estimates[975] * temp_weight
+      mean_multi <- mean_multi + mean(estimates) * temp_weight
+      estimates_multi <- estimates_multi + estimates * temp_weight
+    }
+    # rescale weighted averages of block confidence intervals
+    lower_hisp <- lower_hisp / hispanic_total_votes
+    median_hisp <- median_hisp / hispanic_total_votes
+    upper_hisp <- upper_hisp / hispanic_total_votes
+    mean_hisp <- mean_hisp / hispanic_total_votes
+    sd_hisp <- sd(estimates_hisp / hispanic_total_votes)
+    
+    lower_NA <- lower_NA / native_total_votes
+    median_NA <- median_NA / native_total_votes
+    upper_NA <- upper_NA / native_total_votes
+    mean_NA <- mean_NA / native_total_votes
+    sd_NA <- sd(estimates_NA / native_total_votes)
+    
+    lower_asian <- lower_asian / asian_total_votes
+    median_asian <- median_asian / asian_total_votes
+    upper_asian <- upper_asian / asian_total_votes
+    mean_asian <- mean_asian / asian_total_votes
+    sd_asian <- sd(estimates_asian / asian_total_votes)
+    
+    lower_black <- lower_black / black_total_votes
+    median_black <- median_black / black_total_votes
+    upper_black <- upper_black / black_total_votes
+    mean_black <- mean_black / black_total_votes
+    sd_black <- sd(estimates_black / black_total_votes)
+    
+    lower_white <- lower_white / white_total_votes
+    median_white <- median_white / white_total_votes
+    upper_white <- upper_white / white_total_votes
+    mean_white <- mean_white / white_total_votes
+    sd_white <- sd(estimates_white / white_total_votes)
+    
+    lower_multi <- lower_multi / multi_total_votes
+    median_multi <- median_multi / multi_total_votes
+    upper_multi <- upper_multi / multi_total_votes
+    mean_multi <- mean_multi / multi_total_votes
+    sd_multi <- sd(estimates_multi / multi_total_votes)
+    
+    # return a row of the data table.
+    return(c(group, type, df[[name_col]][1],
+             lower_white, median_white, mean_white, upper_white, sd_white,
+             lower_hisp, median_hisp, mean_hisp, upper_hisp, sd_hisp,
+             lower_black, median_black, mean_black, upper_black, sd_black,
+             lower_asian, median_asian, mean_asian, upper_asian, sd_asian,
+             lower_NA, median_NA, mean_NA, upper_NA, sd_NA,
+             lower_multi, median_multi, mean_multi, upper_multi, sd_multi
+             ))
+  }
+  # If there were no democrat votes
+  else if (sum(df$pct_dem) == 0) {
+    return(c(group, paste(type, "(Everyone voted for Trump)"), df[[name_col]][1],
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0,
+             0, 0, 0, 0, 0
+    ))
+  }
+  # If there were no Republican Votes
+  else if (sum(df$pct_rep) == 0) {
+        return(c(group, paste(type, "(Everyone voted for Harris)"), df[[name_col]][1],
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0,
+             1, 1, 1, 1, 0
+    ))
+  }
+  
+  # If there are no nonhomogenous blocks, but not all blocks made up of the same demo
+  else if (sum(colSums(df[, c("frac_CVAP_AIAN","frac_CVAP_AAPI","frac_CVAP_BLACK","frac_CVAP_WHITE","frac_CVAP_MULTI","frac_CVAP_HISPANIC")]) == 0) < 5){
+    # coagulate blocks into one district and compute ei
+    temp_vote_sum <- sum(df$CVAP_TOT24_weighted)
+    # TODO: change to weighted sum of averages to better reflect 
+    #temp_df <- as.data.frame(t(colSums(df[, c("pct_dem", "pct_rep", #"frac_CVAP_AIAN","frac_CVAP_AAPI","frac_CVAP_BLACK","frac_CVAP_WHITE","frac_CVAP_MULTI","frac_CVAP_HISPANIC")]) / nrow(df)))
+    temp_df <- data.frame(pct_dem = df$pct_dem * df$CVAP_TOT24_weighted,
+                          pct_rep = df$pct_rep * df$CVAP_TOT24_weighted,
+                          frac_CVAP_WHITE = df$frac_CVAP_WHITE * df$CVAP_TOT24_weighted, 
+                          frac_CVAP_HISPANIC = df$frac_CVAP_HISPANIC * df$CVAP_TOT24_weighted,
+                          frac_CVAP_BLACK = df$frac_CVAP_BLACK * df$CVAP_TOT24_weighted,
+                          frac_CVAP_AAPI = df$frac_CVAP_AAPI * df$CVAP_TOT24_weighted,
+                          frac_CVAP_AIAN = df$frac_CVAP_AIAN * df$CVAP_TOT24_weighted,
+                          frac_CVAP_MULTI = df$frac_CVAP_MULTI * df$CVAP_TOT24_weighted
+                          )
+    
+    temp_df <- as.data.frame(t(colSums(temp_df) / temp_vote_sum))
+    
+    temp_df$CVAP_TOT24_weighted <- temp_vote_sum
+    
+    model <- ei(data = temp_df, formula_Census, total = "CVAP_TOT24_weighted")
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_CVAP_HISPANIC.pct_dem.1"])
+    lower_hisp <- estimates[25]
+    median_hisp <- mean(c(estimates[500], estimates[501]))
+    upper_hisp <- estimates[975]
+    mean_hisp <- mean(estimates)
+    sd_hisp <- sd(estimates)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_CVAP_AIAN.pct_dem.1"])
+    lower_NA <- estimates[25]
+    median_NA <- mean(c(estimates[500], estimates[501]))
+    upper_NA <- estimates[975]
+    mean_NA <- mean(estimates)
+    sd_NA <- sd(estimates)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_CVAP_AAPI.pct_dem.1"])
+    lower_asian <- estimates[25]
+    median_asian <- mean(c(estimates[500], estimates[501]))
+    upper_asian <- estimates[975]
+    mean_asian <- mean(estimates)
+    sd_asian <- sd(estimates)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_CVAP_BLACK.pct_dem.1"])
+    lower_black <- estimates[25]
+    median_black <- mean(c(estimates[500], estimates[501]))
+    upper_black <- estimates[975]
+    mean_black <- mean(estimates)
+    sd_black <- sd(estimates)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_CVAP_WHITE.pct_dem.1"])
+    lower_white <- estimates[25]
+    median_white <- mean(c(estimates[500], estimates[501]))
+    upper_white <- estimates[975]
+    mean_white <- mean(estimates)
+    sd_white <- sd(estimates)
+    
+    estimates <- sort(model$draws$Beta[, "beta.frac_CVAP_MULTI.pct_dem.1"])
+    lower_multi <- estimates[25]
+    median_multi <- mean(c(estimates[500], estimates[501]))
+    upper_multi <- estimates[975]
+    mean_multi <- mean(estimates)
+    sd_multi <- sd(estimates)
+    
+    # return a row of the data table.
+    return(c(group, paste(type, "(uniform within blocks)"), df[[name_col]][1],
+             lower_white, median_white, mean_white, upper_white, sd_white,
+             lower_hisp, median_hisp, mean_hisp, upper_hisp, sd_hisp,
+             lower_black, median_black, mean_black, upper_black, sd_black,
+             lower_asian, median_asian, mean_asian, upper_asian, sd_asian,
+             lower_NA, median_NA, mean_NA, upper_NA, sd_NA,
+             lower_multi, median_multi, mean_multi, upper_multi, sd_multi
+    ))
+  }
+  # If everyone in the geo group is of the same demographic, return a column of NA
+  else {
+    return(c(group, paste(type, "(demographically uniform)"), df[[name_col]][1],
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA,
+             NA, NA, NA, NA, NA
+    ))
+  }
+}
+```
+
+-------------------------------------------------------------------------------------------------------------------------------------------------------------
+## Run all Cells above this line in order. Cells below the line are various ways of running EI, which will vary based on your needs.
+
+
+## feed data files into the L2 EI function by county (single core) (NO NEED TO RUN THIS IF USING MULTI CORE)
+
+```{r}
+for (i in 1:50) {
+  print(names(my_data_list)[i])
+  df <- my_data_list[[i]]
+  df <- as.data.frame(df)
+  # subset only precincts where at least one person voted for Harris of Trump
+  df <- df[!is.na(df$pct_dem), ]
+  df <- df[!is.na(df$pct_rep), ]
+  # subset only blocks with voters
+  df <- df[df$voted_all_weighted > 0, ]
+  
+  by_county <- df %>% group_by(COUNTYFP20)
+  EI_results <- by_county %>% group_map(~ei_model_L2(.x, .y$COUNTYFP20, "County", "county_name"))
+  
+  by_county_df <- as.data.frame(do.call(rbind, EI_results))
+  colnames(by_county_df) = c("County FP", "Type", "Name",
+                        "Lower White", "Median White", "Mean White", "Upper White", "SD White",
+                        "Lower Hispanic","Median Hispanic", "Mean Hispanic", "Upper Hispanic", "SD Hispanic",
+                        "Lower Black", "Median Black", "Mean Black", "Upper Black", "SD Black",
+                        "Lower Asian", "Median Asian", "Mean Asian", "Upper Asian", "SD Asian",
+                        "Lower Other", "Median Other", "Mean Other", "Upper Other", "SD Other",
+                        "Lower Unknown", "Median Unknown", "Mean Unknown", "Upper Unknown", "SD Unknown"
+  )
+  
+  path <- paste0("EI_results/", paste0(str_sub(names(my_data_list)[i], end=-17), "RPV_L2.csv"))
+  
+  write.csv(by_county_df, path, row.names = FALSE)
+}
+```
+
+## feed data files into the Census function by county (single core) (NO NEED TO RUN THIS IF USING MULTI CORE)
+
+```{r}
+for (i in 1:50) {
+  print(names(my_data_list)[i])
+  df <- my_data_list[[i]]
+  df <- as.data.frame(df)
+  # subset only precincts where at least one person voted for Harris of Trump
+  df <- df[!is.na(df$pct_dem), ]
+  df <- df[!is.na(df$pct_rep), ]
+  # subset only blocks with voters
+  df <- df[df$CVAP_TOT24_weighted > 0, ]
+  
+  by_county <- df %>% group_by(COUNTYFP20)
+  EI_results <- by_county %>% group_map(~ei_model_Census(.x, .y$COUNTYFP20, "County", "county_name"))
+  
+  by_county_df <- as.data.frame(do.call(rbind, EI_results))
+  colnames(by_county_df) = c("County FP", "Type", "Name",
+                        "Lower White", "Median White", "Mean White", "Upper White","SD White",
+                        "Lower Hispanic","Median Hispanic", "Mean Hispanic", "Upper Hispanic", "SD Hispanic",
+                        "Lower Black", "Median Black", "Mean Black", "Upper Black", "SD Black",
+                        "Lower Asian", "Median Asian", "Mean Asian", "Upper Asian", "SD Asian",
+                        "Lower Native American", "Median Native American", "Mean Native American", "Upper Native American", "SD Native American",
+                        "Lower Multiracial", "Median Multiracial", "Mean Multiracial", "Upper Multiracial", "SD Multiracial"
+  )
+  
+  path <- paste0("EI_results_Census/", paste0(str_sub(names(my_data_list)[i], end=-17), "RPV_Census.csv"))
+  
+  write.csv(by_county_df, path, row.names = FALSE)
+}
+```
+
+## Function which calls EI, pulled out of loop for use in multi core processing (RUN THIS BEFORE TRYING MULTI CORE METHOD)
+
+```{r}
+# input the index
+EI_wrapper_L2 <- function(i) {
+  print(names(my_data_list)[i])
+  df <- my_data_list[[i]]
+  df <- as.data.frame(df)
+  # subset only precincts where at least one person voted for Harris of Trump
+  df <- df[!is.na(df$pct_dem), ]
+  df <- df[!is.na(df$pct_rep), ]
+  # subset only blocks with voters
+  df <- df[df$CVAP_TOT24_weighted > 0, ]
+  
+  by_county <- df %>% group_by(COUNTYFP20)
+  EI_results <- by_county %>% group_map(~ei_model_L2(.x, .y$COUNTYFP20, "County", "county_name"))
+  
+  by_county_df <- as.data.frame(do.call(rbind, EI_results))
+  colnames(by_county_df) = c("County FP", "Type", "Name",
+                        "Lower White", "Median White", "Mean White", "Upper White", "SD White",
+                        "Lower Hispanic","Median Hispanic", "Mean Hispanic", "Upper Hispanic", "SD Hispanic",
+                        "Lower Black", "Median Black", "Mean Black", "Upper Black", "SD Black",
+                        "Lower Asian", "Median Asian", "Mean Asian", "Upper Asian", "SD Asian",
+                        "Lower Other", "Median Other", "Mean Other", "Upper Other", "SD Other",
+                        "Lower Unknown", "Median Unknown", "Mean Unknown", "Upper Unknown", "SD Unknown"
+  )
+  
+  path <- paste0("EI_results_L2/", paste0(str_sub(names(my_data_list)[i], end=-17), "RPV_L2.csv"))
+  
+  write.csv(by_county_df, path, row.names = FALSE)
+}
+```
+
+## Function which calls EI, pulled out of loop for use in multi core processing (RUN THIS BEFORE TRYING MULTI CORE METHOD)
+
+```{r}
+EI_wrapper_Census <- function(i) {
+  print(names(my_data_list)[i])
+  df <- my_data_list[[i]]
+  df <- as.data.frame(df)
+  # subset only precincts where at least one person voted for Harris of Trump
+  df <- df[!is.na(df$pct_dem), ]
+  df <- df[!is.na(df$pct_rep), ]
+  # subset only blocks with voters
+  df <- df[df$CVAP_TOT24_weighted > 0, ]
+  
+  by_county <- df %>% group_by(COUNTYFP20)
+  EI_results <- by_county %>% group_map(~ei_model_Census(.x, .y$COUNTYFP20, "County", "county_name"))
+  
+  by_county_df <- as.data.frame(do.call(rbind, EI_results))
+  colnames(by_county_df) = c("County FP", "Type", "Name",
+                        "Lower White", "Median White", "Mean White", "Upper White","SD White",
+                        "Lower Hispanic","Median Hispanic", "Mean Hispanic", "Upper Hispanic", "SD Hispanic",
+                        "Lower Black", "Median Black", "Mean Black", "Upper Black", "SD Black",
+                        "Lower Asian", "Median Asian", "Mean Asian", "Upper Asian", "SD Asian",
+                        "Lower Native American", "Median Native American", "Mean Native American", "Upper Native American", "SD Native American",
+                        "Lower Multiracial", "Median Multiracial", "Mean Multiracial", "Upper Multiracial", "SD Multiracial"
+  )
+  
+  path <- paste0("EI_results_Census/", paste0(str_sub(names(my_data_list)[i], end=-17), "RPV_Census.csv"))
+  
+  write.csv(by_county_df, path, row.names = FALSE)
+}
+```
+
+## Multi core processing for EI (L2)
+```{r parallel-execution}
+# parallel execution of the EI function for L2 data
+plan(multisession, workers = availableCores() - 1)
+
+future_lapply(1:50, EI_wrapper_L2, future.seed=TRUE)
+
+plan(sequential)
+```
+
+## Multi core processing for EI (Census)
+```{r}
+# parallel execution of the EI function for Census data
+plan(multisession, workers = availableCores() - 1)
+
+future_lapply(1:50, EI_wrapper_Census, future.seed=TRUE)
+
+plan(sequential)
+```
+
+## Error catching version of multi core (L2)
+
+```{r}
+# Trycatch code from google to debug
+# Run future_lapply over indices
+X <- 1:50
+results <- future_lapply(seq_along(X), function(i) {
+  tryCatch({
+    # Call your actual logic using X[[i]]
+    EI_wrapper_L2(X[[i]])
+  }, error = function(e) {
+    # Return a structured error object containing the index
+    list(index = i, value = X[[i]], error = conditionMessage(e))
+  })
+})
+
+# Identify which jobs failed
+failed_jobs <- results[sapply(results, function(res) !is.null(res$error))]
+print(failed_jobs)
+```
+
+## Error catching version of multi core (Census)
+
+```{r}
+# Run future_lapply over indices
+X <- 1:50
+results <- future_lapply(seq_along(X), function(i) {
+  tryCatch({
+    # Call your actual logic using X[[i]]
+    EI_wrapper_Census(X[[i]])
+  }, error = function(e) {
+    # Return a structured error object containing the index
+    list(index = i, value = X[[i]], error = conditionMessage(e))
+  })
+})
+
+# Identify which jobs failed
+failed_jobs <- results[sapply(results, function(res) !is.null(res$error))]
+print(failed_jobs)
+```
